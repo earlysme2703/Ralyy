@@ -7,7 +7,7 @@ import 'config/supabase_config.dart';
 import 'config/constants.dart';
 import 'providers/auth_provider.dart';
 import 'providers/diary_provider.dart';
-import 'screens/splash/splash_screen.dart'; // ← Mulai dari splash
+import 'screens/splash/splash_screen.dart'; 
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,7 +17,7 @@ void main() async {
     DeviceOrientation.portraitDown,
   ]);
 
-  // Inisialisasi Supabase
+
   try {
     await SupabaseConfig.initialize();
     print('Supabase initialized');
@@ -44,7 +44,7 @@ class MyApp extends StatelessWidget {
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: ThemeMode.light,
-        home: const Splashscreen(), // ← Splash dulu
+        home: const Splashscreen(), 
       ),
     );
   }

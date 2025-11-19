@@ -6,13 +6,12 @@ import '../../providers/auth_provider.dart';
 import '../../providers/diary_provider.dart';
 import '../../config/constants.dart';
 import '../../utils/date_formatter.dart';
-import '../../widgets/empty_state_widget.dart';
 import '../auth/login_screen.dart';
 import '../entry/add_entry_screen.dart';
 import '../entry/detail_entry_screen.dart';
 import 'dart:math' as math;
 
-// Custom Painter untuk jalur candy
+
 class CandyPathPainter extends CustomPainter {
   final List<Offset> points;
   final double progress;
@@ -43,7 +42,7 @@ class CandyPathPainter extends CustomPainter {
     canvas.drawPath(path, outer);
     canvas.drawPath(path, inner);
 
-    // Progress
+    // === PROGRESS GARIS ORANGE (tidak diubah) ===
     if (progress > 0 && progress < 1) {
       final progressPath = Path();
       double accumulated = 0;
@@ -72,13 +71,68 @@ class CandyPathPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round,
       );
     }
+
+    // === TAMBAHAN: DOT/NODE YANG PROGRESIF (INI YANG KAMU MAU) ===
+    if (progress > 0 && points.length > 1) {
+      double accumulated = 0.0;
+      final totalLength = _pathLength(points);
+      final targetLength = totalLength * progress;
+
+      for (int i = 0; i < points.length - 1; i++) { // sampai points.length-2 (titik terakhir tidak perlu dot)
+        // accumulated = panjang garis sampai ke node saat ini
+        if (i > 0) {
+          accumulated += _distance(points[i - 1], points[i]);
+        }
+
+        // Jika progress belum sampai ke node ini → skip
+        if (accumulated > targetLength) break;
+
+        final center = points[i];
+
+        // Shadow/glow
+        canvas.drawPath(
+          Path()..addOval(Rect.fromCircle(center: center, radius: 20)),
+          Paint()
+            ..color = const Color(0xFFB388FF).withOpacity(0.3)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+        );
+
+        // Outer ring (purple)
+        canvas.drawCircle(
+          center,
+          18,
+          Paint()..color = const Color(0xFFB388FF),
+        );
+
+        // Inner circle (white)
+        canvas.drawCircle(
+          center,
+          12,
+          Paint()..color = Colors.white,
+        );
+
+        // Optional: orange glow pada dot terakhir yang sedang "tumbuh"
+        if (i == points.length - 2 && progress < 1) {
+          canvas.drawCircle(
+            center,
+            15,
+            Paint()
+              ..color = const Color(0xFFFFC085).withOpacity(0.4)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+          );
+        }
+      }
+    }
   }
 
   double _distance(Offset a, Offset b) =>
       math.sqrt(math.pow(b.dx - a.dx, 2) + math.pow(b.dy - a.dy, 2));
+
   double _pathLength(List<Offset> points) {
     double len = 0;
-    for (int i = 1; i < points.length; i++) len += _distance(points[i - 1], points[i]);
+    for (int i = 1; i < points.length; i++) {
+      len += _distance(points[i - 1], points[i]);
+    }
     return len;
   }
 
@@ -124,21 +178,34 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _anim.forward();
   }
 
-  // Generate path points
   List<Offset> _generatePath(Size size, int count) {
     final points = <Offset>[];
-    final w = size.width, h = size.height;
-    final levels = math.max(count + 1, 4);
-    final dy = (h * 0.8) / (levels - 1);
+    final w = size.width;
+    final dy = 180.0; 
 
-    for (int i = 0; i < levels; i++) {
-      final t = i / (levels - 1);
-      final y = h * 0.85 - dy * i;
+    for (int i = 0; i < count; i++) {
+      final t = i / math.max(count - 1, 1);
+      final y = dy * i + 100; // Tambah offset dari atas agar tidak kepotong
       final wave = math.sin(t * math.pi * 2.8) * w * 0.18;
       final x = w / 2 + wave;
-      points.add(Offset(x.clamp(110, w - 110), y));
+      points.add(Offset(x.clamp(110.0, w - 110.0), y));
     }
+    
+    // Tambah titik terakhir yang mentokan ke bawah layar
+    if (points.isNotEmpty) {
+      final lastPoint = points.last;
+      points.add(Offset(lastPoint.dx, size.height + 200)); // Extend ke bawah layar
+    }
+    
     return points;
+  }
+
+  String _getPreviewNote(String? note) {
+    if (note == null || note.isEmpty) return 'No notes';
+    // Ambil 3-5 kata pertama
+    final words = note.trim().split(RegExp(r'\s+'));
+    final preview = words.take(5).join(' ');
+    return words.length > 5 ? '$preview...' : preview;
   }
 
   @override
@@ -187,235 +254,213 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             );
           }
 
-          final entries = diary.entries;
+          final entries = diary.entries; // Tidak perlu reverse, terbaru sudah di atas
           final hasEntries = entries.isNotEmpty;
 
           return _bg(
             size: size,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final path = _generatePath(constraints.biggest, entries.length);
-
-                return SingleChildScrollView(
-                  controller: _scrollController,
-                  physics: const BouncingScrollPhysics(),
-                  child: SizedBox(
-                    height: math.max(constraints.maxHeight, path.first.dy + 200),
-                    child: Stack(
-                      children: [
-                        // Jalur
-                        AnimatedBuilder(
-                          animation: _progress,
-                          builder: (_, __) => CustomPaint(
-                            size: Size(
-                                constraints.maxWidth, path.first.dy + 200),
-                            painter: CandyPathPainter(
-                                path, hasEntries ? _progress.value : 0),
+            child: Column(
+              children: [
+                // Fixed AppBar
+                ClipRRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.25),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: Colors.white.withOpacity(0.3),
+                            width: 1,
                           ),
                         ),
-
-                        // Level Bubbles
-                        ...entries.asMap().entries.map((e) {
-                          final i = e.key;
-                          final entry = e.value;
-                          final pos = path[i];
-
-                          return Positioned(
-                            left: pos.dx - 50,
-                            top: pos.dy - 50,
-                            child: _levelCard(
-                              imageUrl: entry.imageUrl,
-                              uploadDate:
-                                  DateFormatter.formatDateOnly(entry.entryDate),
-                              uploadedBy: entry.userDisplayName ?? 'Unknown',
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (_) =>
-                                        DetailEntryScreen(entry: entry)),
+                      ),
+                      child: AppBar(
+                        backgroundColor: Colors.transparent,
+                        elevation: 0,
+                        title: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.3),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.photo_library,
+                                color: Color(0xFF5E4AE3),
+                                size: 20,
                               ),
                             ),
-                          );
-                        }),
-
-                        // Next Level Button
-                        Positioned(
-                          left: path[entries.length].dx - 60,
-                          top: path[entries.length].dy - 60,
-                          child: _nextButton(),
+                            const SizedBox(width: 12),
+                            Text(
+                              AppConstants.appName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF1D1B27),
+                                fontSize: 20,
+                              ),
+                            ),
+                          ],
                         ),
-
-                        // AppBar dengan glass effect
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: ClipRRect(
-                            child: BackdropFilter(
-                              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.25),
-                                  border: Border(
-                                    bottom: BorderSide(
-                                      color: Colors.white.withOpacity(0.3),
-                                      width: 1,
+                        actions: [
+                          if (profile != null)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: PopupMenuButton<String>(
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white.withOpacity(0.6),
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor: Color(int.parse(
+                                            profile.avatarColor
+                                                .substring(1),
+                                            radix: 16) +
+                                        0xFF000000),
+                                    child: Text(
+                                      profile.displayName[0]
+                                          .toUpperCase(),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                child: AppBar(
-                                  backgroundColor: Colors.transparent,
-                                  elevation: 0,
-                                  title: Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.all(8),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withOpacity(0.3),
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                        child: const Icon(
-                                          Icons.photo_library,
-                                          color: Color(0xFF5E4AE3),
-                                          size: 20,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        AppConstants.appName,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color: Color(0xFF1D1B27),
-                                          fontSize: 20,
-                                        ),
-                                      ),
-                                    ],
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    enabled: false,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(profile.displayName,
+                                            style: const TextStyle(
+                                                fontWeight:
+                                                    FontWeight.bold)),
+                                        Text('@${profile.username}',
+                                            style: TextStyle(
+                                                color: AppConstants
+                                                    .textSecondary,
+                                                fontSize: 12)),
+                                      ],
+                                    ),
                                   ),
-                                  actions: [
-                                    if (profile != null)
-                                      Padding(
-                                        padding: const EdgeInsets.only(right: 8),
-                                        child: PopupMenuButton<String>(
-                                          child: Container(
-                                            padding: const EdgeInsets.all(2),
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: Colors.white.withOpacity(0.6),
-                                                width: 2,
-                                              ),
-                                            ),
-                                            child: CircleAvatar(
-                                              radius: 18,
-                                              backgroundColor: Color(int.parse(
-                                                      profile.avatarColor
-                                                          .substring(1),
-                                                      radix: 16) +
-                                                  0xFF000000),
-                                              child: Text(
-                                                profile.displayName[0]
-                                                    .toUpperCase(),
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 16,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          itemBuilder: (_) => [
-                                            PopupMenuItem(
-                                              enabled: false,
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(profile.displayName,
-                                                      style: const TextStyle(
-                                                          fontWeight:
-                                                              FontWeight.bold)),
-                                                  Text('@${profile.username}',
-                                                      style: TextStyle(
-                                                          color: AppConstants
-                                                              .textSecondary,
-                                                          fontSize: 12)),
-                                                ],
-                                              ),
-                                            ),
-                                            const PopupMenuDivider(),
-                                            const PopupMenuItem(
-                                              value: 'logout',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.logout, size: 20),
-                                                  SizedBox(width: 8),
-                                                  Text('Logout')
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                          onSelected: (v) async {
-                                            if (v == 'logout') {
-                                              await auth.signOut();
-                                              if (context.mounted) {
-                                                Navigator.pushReplacement(
-                                                  context,
-                                                  MaterialPageRoute(
-                                                      builder: (_) =>
-                                                          const LoginScreen()),
-                                                );
-                                              }
-                                            }
-                                          },
+                                  const PopupMenuDivider(),
+                                  const PopupMenuItem(
+                                    value: 'logout',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.logout, size: 20),
+                                        SizedBox(width: 8),
+                                        Text('Logout')
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                onSelected: (v) async {
+                                  if (v == 'logout') {
+                                    await auth.signOut();
+                                    if (context.mounted) {
+                                      Navigator.pushReplacement(
+                                        context,
+                                        MaterialPageRoute(
+                                            builder: (_) =>
+                                                const LoginScreen()),
+                                      );
+                                    }
+                                  }
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Scrollable Content dengan Candy Path
+                Expanded(
+                  child: hasEntries
+                      ? LayoutBuilder(
+                          builder: (context, constraints) {
+                            final path = _generatePath(
+                                constraints.biggest, entries.length);
+                            
+                            return SingleChildScrollView(
+                              controller: _scrollController,
+                              physics: const BouncingScrollPhysics(),
+                              child: SizedBox(
+                                height: math.max(constraints.maxHeight, (path.isNotEmpty ? path.last.dy : 0) + 100),
+                                child: Stack(
+                                  children: [
+                                    // Jalur Candy
+                                    if (path.isNotEmpty)
+                                      AnimatedBuilder(
+                                        animation: _progress,
+                                        builder: (_, __) => CustomPaint(
+                                          size: Size(constraints.maxWidth,
+                                              path.last.dy + 100),
+                                          painter: CandyPathPainter(
+                                              path, _progress.value),
                                         ),
                                       ),
+
+                                    // Level Items
+                                    ...entries.asMap().entries.map((e) {
+                                      final i = e.key;
+                                      final entry = e.value;
+                                      if (i >= entries.length) return const SizedBox.shrink();
+                                      final pos = path[i];
+                                      final isLeft = i % 2 == 0;
+
+                                      return Positioned(
+                                        left: isLeft ? 17 : null,
+                                        right: isLeft ? null : 17,
+                                        top: pos.dy - 60,
+                                        child: _buildLevelItem(
+                                          entry: entry,
+                                          isLeft: isLeft,
+                                        ),
+                                      );
+                                    }),
                                   ],
                                 ),
                               ),
-                            ),
-                          ),
-                        ),
-
-                        // "Full!" Badge dengan glass effect
-                        if (entries.length >= 8)
-                          Positioned(
-                            top: 100,
-                            left: 20,
-                            child: Transform.rotate(
-                              angle: -0.4,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(30),
-                                child: BackdropFilter(
-                                  filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 16, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFC085).withOpacity(0.7),
-                                      borderRadius: BorderRadius.circular(30),
-                                      border: Border.all(
-                                        color: Colors.white.withOpacity(0.6),
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: const Text(
-                                      'Full!',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
-                                      ),
-                                    ),
-                                  ),
+                            );
+                          },
+                        )
+                      : Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.photo_library_outlined,
+                                size: 80,
+                                color: Colors.white.withOpacity(0.5),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Belum ada memory',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  color: Colors.black.withOpacity(0.6),
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+                        ),
+                ),
+              ],
             ),
           );
         },
@@ -507,153 +552,127 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
-  // Level Card dengan glass effect
-  Widget _levelCard({
+  // Level Item dengan foto + info di samping
+Widget _buildLevelItem({
+  required entry,
+  required bool isLeft,
+}) {
+  final photo = _buildPhotoCard(
+    imageUrl: entry.imageUrl,
+    username: entry.userDisplayName ?? 'Unknown',
+  );
+
+  final info = Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8.0), // biar tidak terlalu rapat
+    child: Column(
+      crossAxisAlignment: isLeft ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          DateFormatter.formatDateOnly(entry.entryDate),
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: Colors.black.withOpacity(0.75),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _getPreviewNote(entry.note), // hapus kata "preview," kalau memang hanya placeholder
+          style: const TextStyle(
+            fontSize: 12,
+            color: Color(0xFFFF6B6B),
+            fontWeight: FontWeight.w600,
+          ),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: isLeft ? TextAlign.left : TextAlign.right,
+        ),
+      ],
+    ),
+  );
+
+  return GestureDetector(
+    onTap: () => Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => DetailEntryScreen(entry: entry)),
+    ),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: isLeft
+          ? [info, const SizedBox(width: 16), photo]
+          : [photo, const SizedBox(width: 16), info],
+    ),
+  );
+}
+
+  Widget _buildPhotoCard({
     required String imageUrl,
-    required String uploadDate,
-    required String uploadedBy,
-    required VoidCallback onTap,
+    required String username,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            width: 100,
-            height: 140,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              color: Colors.white.withOpacity(0.4),
-              border: Border.all(
-                color: Colors.white.withOpacity(0.6),
-                width: 2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFFB388FF).withOpacity(0.2),
-                  blurRadius: 12,
-                  offset: const Offset(0, 6),
+    return Column(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+            child: Container(
+              width: 100,
+              height: 120,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                color: Colors.white.withOpacity(0.3),
+                border: Border.all(
+                  color: Colors.white.withOpacity(0.5),
+                  width: 2,
                 ),
-              ],
-            ),
-            child: Column(
-              children: [
-                // Thumbnail
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(14)),
-                    child: CachedNetworkImage(
-                      imageUrl: imageUrl,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      placeholder: (_, __) => Container(
-                        color: Colors.white.withOpacity(0.3),
-                        child: const Center(
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor:
-                                AlwaysStoppedAnimation(Color(0xFFB388FF)),
-                          ),
-                        ),
-                      ),
-                      errorWidget: (_, __, ___) => Container(
-                        color: Colors.white.withOpacity(0.3),
-                        child: const Icon(
-                          Icons.broken_image,
-                          color: Color(0xFFFF6B9D),
-                        ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFB388FF).withOpacity(0.15),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: CachedNetworkImage(
+                  imageUrl: imageUrl,
+                  fit: BoxFit.cover,
+                  placeholder: (_, __) => Container(
+                    color: Colors.white.withOpacity(0.2),
+                    child: const Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation(Color(0xFFB388FF)),
                       ),
                     ),
                   ),
-                ),
-
-                // Info Bawah dengan glass effect
-                ClipRRect(
-                  borderRadius:
-                      const BorderRadius.vertical(bottom: Radius.circular(14)),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.6),
-                        borderRadius:
-                            const BorderRadius.vertical(bottom: Radius.circular(14)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Tanggal di samping kanan
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              uploadDate,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: Colors.black.withOpacity(0.7),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          // Uploaded by
-                          Text(
-                            'by @$uploadedBy',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: Colors.black.withOpacity(0.65),
-                              fontWeight: FontWeight.w500,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
+                  errorWidget: (_, __, ___) => Container(
+                    color: Colors.white.withOpacity(0.2),
+                    child: const Icon(
+                      Icons.broken_image,
+                      color: Color(0xFFFF6B9D),
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // Tombol Next Level dengan glass effect
-  Widget _nextButton() {
-    return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const AddEntryScreen()),
-      ),
-      child: ClipOval(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFFB388FF).withOpacity(0.7),
-              border: Border.all(
-                color: Colors.white.withOpacity(0.6),
-                width: 4,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFFB388FF).withOpacity(0.4),
-                  blurRadius: 20,
-                  offset: const Offset(0, 10),
-                ),
-              ],
             ),
-            child: const Icon(Icons.add, size: 50, color: Colors.white),
           ),
         ),
-      ),
+        const SizedBox(height: 4),
+        // Username di bawah foto
+        Text(
+          'by @$username',
+          style: TextStyle(
+            fontSize: 9,
+            color: Colors.black.withOpacity(0.65),
+            fontWeight: FontWeight.w500,
+          ),
+          textAlign: TextAlign.center,
+        ),
+      ],
     );
   }
 }
