@@ -1,4 +1,4 @@
-package com.example.ourmoments
+package com.example.raalyy
 
 import io.flutter.embedding.android.FlutterActivity
 
